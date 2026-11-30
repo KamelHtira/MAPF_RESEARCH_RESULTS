@@ -11,7 +11,7 @@
   <main>
     <p class="toolnav"><a href="../index.html">&larr; Results</a> <span id="toolmenu"></span></p>
     <h1>Map views</h1>
-    <p class="lead">Load a map and look at its waypoints, in three views. <strong>Cover points</strong> are the waypoints of the PIBT planner: every free cell is within C steps of one, and each knows the exact cost from all cells within R steps of it; the tool places them with the same greedy pass as the planner (plain steps, no lanes, so the count can differ a little from a planner run that uses lanes). <strong>Route waypoints view</strong> shows the thin skeleton of corridors that the SIPP planner builds from the map, and the route waypoints it takes along that skeleton from a start cell to a goal cell (every 24th cell by default). <strong>Junction clusters</strong> is the area method of Team Hipparcos (2024 competition) with a different choice of base points: instead of a uniform grid, the base points sit on the junctions of the skeleton, no two closer than a chosen distance. Every base point then grows a cluster, all at the same time, and a cell joins the base point that reaches it first. The uniform grid of Team Hipparcos can be switched on for comparison.</p>
+    <p class="lead">Load a map and look at its waypoints, in four views. <strong>Cover points</strong> are the waypoints of the PIBT planner: every free cell is within C steps of one, and each knows the exact cost from all cells within R steps of it; the tool places them with the same greedy pass as the planner (plain steps, no lanes, so the count can differ a little from a planner run that uses lanes). <strong>Route waypoints view</strong> shows the thin skeleton of corridors that the SIPP planner builds from the map, and the route waypoints it takes along that skeleton from a start cell to a goal cell (every 24th cell by default). <strong>Junction clusters</strong> is the area method of Team Hipparcos (2024 competition) with a different choice of base points: instead of a uniform grid, the base points sit on the junctions of the skeleton, no two closer than a chosen distance. Every base point then grows a cluster, all at the same time, and a cell joins the base point that reaches it first. The uniform grid of Team Hipparcos can be switched on for comparison. <strong>Region gates</strong> is the portal graph of Team Rovnou (League of Robot Runners 2026 code): the map is cut into square regions, and a free cell on a region border with a free neighbour across it is a gate.</p>
 
     <div class="tool">
       <div class="panel">
@@ -28,6 +28,7 @@
           <label><input type="radio" name="mode" value="cover" checked> Cover points (PIBT planner)</label>
           <label><input type="radio" name="mode" value="sup"> Route waypoints (skeleton and route)</label>
           <label><input type="radio" name="mode" value="graph"> Junction clusters (Hipparcos areas)</label>
+          <label><input type="radio" name="mode" value="gates"> Region gates (Rovnou)</label>
           <label style="display:none"><input type="radio" name="mode" value="dyn"> Dynamic cover points (denser at junctions, sparser in open areas)</label>
         </div>
         <div id="cover-panel">
@@ -77,6 +78,13 @@
           <label><input id="g-skel" type="checkbox" checked> skeleton cells (faint)</label>
           <label><input id="g-nodes" type="checkbox" checked> base points</label>
         </div>
+        <div id="gate-panel" hidden>
+          <h2>Region gates</h2>
+          <label>Region size (cells, Rovnou uses 64) <span class="val" id="tsv"></span><input id="tsize" type="range" min="8" max="128" step="8" value="64"></label>
+          <label><input id="t-regions" type="checkbox" checked> colour the regions</label>
+          <label><input id="t-lines" type="checkbox" checked> region borders</label>
+          <label><input id="t-gates" type="checkbox" checked> gates</label>
+        </div>
         <div>
           <h2>Numbers</h2>
           <dl class="stats" id="stats"></dl>
@@ -89,6 +97,7 @@
           <div id="dyn-legend" class="legend" hidden><span><i style="background:#f08c00"></i>junction point</span><span><i style="background:#e8590c"></i>dense near junction</span><span><i style="background:#7048e8"></i>dense at thin wall</span><span><i style="background:#1971c2"></i>sparse, open area</span><span><i style="background:#12b886"></i>sparse, corridor</span><span><i style="background:#d6336c"></i>default</span><span><i style="background:#1971c2;outline:2px solid #f08c00"></i>selected</span></div>
           <div id="sup-legend" class="legend" hidden><span><i style="background:#12b886"></i>skeleton</span><span><i style="background:#f08c00"></i>route</span><span><i style="background:#d6336c"></i>waypoint</span><span><i style="background:#2f9e44"></i>start</span><span><i style="background:#e03131"></i>goal</span></div>
           <div id="graph-legend" class="legend" hidden><span><i style="background:#c2255c"></i>base point</span><span><i style="background:#1971c2"></i>selected cluster</span><span><i style="background:#f08c00"></i>neighbour cluster</span><span><i style="background:#ffc9c9"></i>in no cluster</span></div>
+          <div id="gate-legend" class="legend" hidden><span><i style="background:#c2255c"></i>gate</span><span><i style="background:rgba(25,113,194,.35)"></i>selected region</span><span><i style="background:#1971c2"></i>its gates</span><span><i style="background:#f08c00"></i>the gates they lead to</span></div>
         </div>
       </div>
       <div>

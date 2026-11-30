@@ -26,6 +26,7 @@
 #include <queue>
 #include <vector>
 #include "MAPFPlanner.h"
+#include "const.h"
 
 namespace {
 
@@ -442,8 +443,8 @@ void MAPFPlanner::initialize(int preprocess_time_limit) {
     planner = std::make_unique<PIBT>(env);
 }
 
+// the 2024 harness gives the limit in milliseconds, and the task scheduler has already used part of it in this step
 void MAPFPlanner::plan(int time_limit, std::vector<Action>& actions) {
-    // the harness gives the limit in seconds (INT_MAX = none); PIBT works in milliseconds
-    const long long ms = std::min(2000000000LL, (long long)time_limit * 1000);
-    planner->nextStep((int)ms, actions);
+    const auto used = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - env->plan_start_time).count();
+    planner->nextStep((int)(time_limit - used - DefaultPlanner::PLANNER_TIMELIMIT_TOLERANCE), actions);
 }

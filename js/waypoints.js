@@ -1,9 +1,10 @@
-/* Waypoint tool. Four views of a map:
+/* Waypoint tool. Five views of a map:
    - cover points: the waypoints of the PIBT planner (src/PIBT/Waypoints.cpp, plain steps) that its waypoint distance is built on;
    - the supervisor's skeleton and route waypoints (js/skeleton.js, ported from his SIPP planner);
    - clusters: the area method of Team Hipparcos (2024) with base points on the junctions of the skeleton (or on a uniform grid, as they do);
    - dynamic cover points: the cover points with a local radius (denser at junctions and thin walls, sparser in open areas and corridors),
-     and a measurement of how far the distance estimate lies above the true distance. */
+     and a measurement of how far the distance estimate lies above the true distance;
+   - region gates: the portal graph of Team Rovnou (square regions, a gate on every free cell with a free neighbour in another region). */
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
@@ -15,7 +16,8 @@
   var sel = null;                                   // selected cover point: { wp, window, dist, neigh }
   var covLayer = null, selLayer = null;
   var skel = null, skelLayer = null, route = null;  // skeleton view
-  var timer = null, timer2 = null, timer3 = null;
+  var timer = null, timer2 = null, timer3 = null, timer4 = null;
+  var T = null, tSel = null;                        // region gates view: regions and gates, the layer of the selected region
   var gskel = null, gLayer = null, G = null, gSel = null;   // graph view: skeleton, its faint layer, the graph, the selected node
   var dyn = null, wpTag = null, extraEst = null, extraMeasure = null;   // dynamic view: per-map data, rule that set each waypoint, extra rows of numbers
   function isCover() { return mode === "cover" || mode === "dyn"; }
@@ -638,10 +640,86 @@
     view.draw();
   }
 
+  // ---------- region gates (the portal graph of Team Rovnou, rovnou/static/portal_graph.h in their 2026 code) ----------
+  var T_HELP = "Click a cell: its region is selected, with its gates and the gates they lead to.";
+  function buildGates() {
+    if (!map) return;
+    var side = +$("tsize").value;
+    $("tsv").textContent = side;
+    var across = Math.ceil(cols / side), R = across * Math.ceil(rows / side);
+    var region = new Int32Array(n).fill(-1), size = new Int32Array(R), K = new Int32Array(R), gates = [], isGate = new Uint8Array(n), u, a;
+    for (u = 0; u < n; u++) {
+      if (grid[u]) continue;
+      a = ((((u / cols) | 0) / side) | 0) * across + (((u % cols) / side) | 0);
+      region[u] = a; size[a]++;
+    }
+    function addGate(cell, partner) { gates.push({ cell: cell, partner: partner }); K[region[cell]]++; isGate[cell] = 1; }
+    // every step east or south that leaves a region makes two gates, one on each side
+    for (u = 0; u < n; u++) {
+      if (grid[u]) continue;
+      var east = (u % cols) + 1 < cols ? u + 1 : -1, south = u + cols < n ? u + cols : -1;
+      [east, south].forEach(function (v) { if (v >= 0 && !grid[v] && region[v] !== region[u]) { addGate(u, v); addGate(v, u); } });
+    }
+    var used = 0, most = 0, gateCells = 0, once = gates.length * 24, squares = 0;
+    for (a = 0; a < R; a++) {
+      if (!size[a]) continue;
+      used++; if (K[a] > most) most = K[a];
+      once += K[a] * size[a] * 2 + K[a] * K[a] * 2;           // distances inside the region: from every gate to every cell and between gates
+      squares += size[a] * size[a];
+    }
+    for (u = 0; u < n; u++) gateCells += isGate[u];
+    var perGoal = gates.length * 4 + 2 * squares / Math.max(1, map.free);
+    T = { side: side, region: region, size: size, K: K, gates: gates, isGate: isGate, regionLayer: null, gateLayer: null, stats: [
+      ["Map", map.rows + " x " + map.cols],
+      ["Free cells", map.free.toLocaleString()],
+      ["Regions with free cells", used.toLocaleString() + " (" + side + " x " + side + " cells)"],
+      ["Gates", gates.length.toLocaleString() + " on " + gateCells.toLocaleString() + " cells (" + (100 * gateCells / Math.max(1, map.free)).toFixed(1) + "% of the free cells)"],
+      ["Gates per region: mean / most", (gates.length / Math.max(1, used)).toFixed(1) + " / " + most],
+      ["Data once per map", (once / 1048576).toFixed(1) + " MB"],
+      ["Data per goal", (perGoal / 1024).toFixed(1) + " KB (about)"]] };
+    tSel = null;
+    if (mode === "gates") { showStats(T.stats); $("info").textContent = T_HELP; }
+    view.draw();
+  }
+  function gateRegionLayer() {
+    if (!T.regionLayer) T.regionLayer = view.cellLayer(function (u) {
+      var a = T.region[u];
+      if (a < 0) return null;
+      var c = hsl((a * 137.508) % 360, 55, 84);
+      return [c[0], c[1], c[2], 255];
+    });
+    return T.regionLayer;
+  }
+  function gateLayer() {
+    if (!T.gateLayer) T.gateLayer = view.cellLayer(function (u) { return T.isGate[u] ? [194, 37, 92, 255] : null; });
+    return T.gateLayer;
+  }
+  function selectRegion(a) {
+    var own = new Set(), far = new Set(), next = new Set();
+    T.gates.forEach(function (g) {
+      if (T.region[g.cell] !== a) return;
+      own.add(g.cell); far.add(g.partner); next.add(T.region[g.partner]);
+    });
+    tSel = view.cellLayer(function (u) {
+      if (own.has(u)) return [25, 113, 194, 255];
+      if (far.has(u)) return [240, 140, 0, 255];
+      return T.region[u] === a ? [25, 113, 194, 70] : null;
+    });
+    var across = Math.ceil(cols / T.side), r0 = ((a / across) | 0) * T.side, c0 = (a % across) * T.side;
+    $("info").textContent = "Region " + a + ": rows " + r0 + " to " + (Math.min(rows, r0 + T.side) - 1) + ", columns " + c0 + " to " + (Math.min(cols, c0 + T.side) - 1) +
+      ", " + T.size[a].toLocaleString() + " free cells, " + T.K[a] + " gates, leading into " + next.size + " other regions.";
+    view.draw();
+  }
+
   // ---------- drawing ----------
   view.layers.push(function (ctx) {
     if (!map) return;
-    if (isCover()) {
+    if (mode === "gates") {
+      if (!T) return;
+      if ($("t-regions").checked) ctx.drawImage(gateRegionLayer(), 0, 0);
+      if ($("t-gates").checked) ctx.drawImage(gateLayer(), 0, 0);
+      if (tSel) ctx.drawImage(tSel, 0, 0);
+    } else if (isCover()) {
       if ($("show-cov").checked && owner) ctx.drawImage(coverageLayer(), 0, 0);
       if (selLayer) ctx.drawImage(selLayer, 0, 0);
     } else if (mode === "graph") {
@@ -658,6 +736,15 @@
     function px(u) { return (u % cols) + 0.5; }
     function py(u) { return ((u / cols) | 0) + 0.5; }
     function dot(u, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px(u), py(u), r, 0, 6.2832); ctx.fill(); }
+    if (mode === "gates") {
+      if (!T || !$("t-lines").checked) return;
+      ctx.strokeStyle = "rgba(33,37,41,.55)"; ctx.lineWidth = Math.min(0.3, 1 / v.scale);
+      ctx.beginPath();
+      for (var bx = T.side; bx < cols; bx += T.side) { ctx.moveTo(bx, 0); ctx.lineTo(bx, rows); }
+      for (var by = T.side; by < rows; by += T.side) { ctx.moveTo(0, by); ctx.lineTo(cols, by); }
+      ctx.stroke();
+      return;
+    }
     if (isCover()) {
       if ($("show-wp").checked) {
         if (mode === "dyn" && wpTag) {
@@ -745,7 +832,8 @@
   });
   $("c").addEventListener("input", function () { $("auto").checked = false; if (+$("c").value > +$("r").value) $("c").value = $("r").value; later(); });
   $("auto").addEventListener("change", function () { if ($("auto").checked) { $("c").value = Math.max(1, Math.floor((+$("r").value - 1) / 2)); later(); } });
-  ["show-cov", "show-wp", "show-skel", "show-route", "g-skel", "g-areas", "g-nodes"].forEach(function (id) { $(id).addEventListener("change", function () { view.draw(); }); });
+  ["show-cov", "show-wp", "show-skel", "show-route", "g-skel", "g-areas", "g-nodes", "t-regions", "t-lines", "t-gates"].forEach(function (id) { $(id).addEventListener("change", function () { view.draw(); }); });
+  $("tsize").addEventListener("input", function () { $("tsv").textContent = $("tsize").value; clearTimeout(timer4); timer4 = setTimeout(buildGates, 200); });
   function laterGraph() { clearTimeout(timer3); timer3 = setTimeout(buildGraph, 200); }
   ["gstep", "gmin", "gspace"].forEach(function (id) { $(id).addEventListener("input", function () { $({ gstep: "gsv", gmin: "gmv", gspace: "gpv" }[id]).textContent = $(id).value; laterGraph(); }); });
   ["gdead", "g-base"].forEach(function (id) { $(id).addEventListener("change", buildGraph); });
@@ -776,13 +864,16 @@
       $("cover-legend").hidden = mode !== "cover";
       $("sup-legend").hidden = mode !== "sup";
       $("graph-legend").hidden = mode !== "graph";
+      $("gate-panel").hidden = mode !== "gates";
+      $("gate-legend").hidden = mode !== "gates";
       $("estimate").hidden = !isCover();
-      $("csv").textContent = isCover() ? "Download waypoints (.csv)" : mode === "graph" ? "Download base points (.csv)" : "Download skeleton cells (.csv)";
-      $("info").textContent = isCover() ? COVER_HELP : mode === "graph" ? CL_HELP : SKEL_HELP;
+      $("csv").textContent = isCover() ? "Download waypoints (.csv)" : mode === "graph" ? "Download base points (.csv)" : mode === "gates" ? "Download gates (.csv)" : "Download skeleton cells (.csv)";
+      $("info").textContent = isCover() ? COVER_HELP : mode === "graph" ? CL_HELP : mode === "gates" ? T_HELP : SKEL_HELP;
       if (!map) return;
       if (isCover() && (mode === "dyn" || wasDyn)) { sel = null; selLayer = null; recompute(); return; }
       if (mode === "cover") showCoverStats();
       else if (mode === "graph") { if (!G) buildGraph(); else showStats(G.stats); }
+      else if (mode === "gates") { if (!T) buildGates(); else { tSel = null; showStats(T.stats); } }
       else if (!skel) buildSkeleton();
       else { showStats([["Map", map.rows + " x " + map.cols], ["Free cells", map.free.toLocaleString()],
         ["Skeleton cells", skel.cells.toLocaleString() + " (" + (100 * skel.cells / Math.max(1, map.free)).toFixed(1) + "% of the free cells)"],
@@ -824,11 +915,16 @@
       out = ["id,cell,row,col,cluster_cells"];
       for (var g = 0; g < G.count; g++) out.push(g + "," + G.bp[g] + "," + ((G.bp[g] / cols) | 0) + "," + (G.bp[g] % cols) + "," + G.size[g]);
     }
+    else if (mode === "gates") {
+      if (!T) return;
+      out = ["id,cell,row,col,region,leads_to_cell"];
+      T.gates.forEach(function (q, i) { out.push(i + "," + q.cell + "," + ((q.cell / cols) | 0) + "," + (q.cell % cols) + "," + T.region[q.cell] + "," + q.partner); });
+    }
     else if (skel) { for (var u = 0; u < n; u++) if (skel.rm[u] > 0) list.push(u); }
     for (var k = 0; k < list.length; k++) out.push(k + "," + list[k] + "," + ((list[k] / cols) | 0) + "," + (list[k] % cols) + (mode === "dyn" && wpTag ? "," + DYN_NAME[wpTag[k]] : ""));
     var a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([out.join("\n") + "\n"], { type: "text/csv" }));
-    a.download = mode === "dyn" ? "dynamic_waypoints.csv" : mode === "cover" ? "waypoints.csv" : mode === "graph" ? "base_points.csv" : "skeleton.csv";
+    a.download = mode === "dyn" ? "dynamic_waypoints.csv" : mode === "cover" ? "waypoints.csv" : mode === "graph" ? "base_points.csv" : mode === "gates" ? "gates.csv" : "skeleton.csv";
     a.click();
   });
 
@@ -837,6 +933,10 @@
     if (isCover()) { selectCover(wpOf[cell.u] >= 0 ? wpOf[cell.u] : owner[cell.u]); return; }
     if (mode === "graph") {
       if (G) selectCluster(G.area[cell.u]);
+      return;
+    }
+    if (mode === "gates") {
+      if (T) selectRegion(T.region[cell.u]);
       return;
     }
     if (!skel) return;
@@ -856,6 +956,7 @@
       var ga = G.area[cell.u];
       extra = ga < 0 ? " (no cluster)" : (G.bp[ga] === cell.u ? " (base point " + ga + ")" : " (cluster " + ga + ")");
     }
+    if (!extra && mode === "gates" && T) extra = " (" + (T.isGate[cell.u] ? "gate, " : "") + "region " + T.region[cell.u] + ")";
     h.textContent = "row " + cell.r + ", col " + cell.c + extra;
   };
 
@@ -866,11 +967,13 @@
       seen = new Int32Array(n); dist = new Int16Array(n); queue = new Int32Array(n); stamp = 0;
       skel = null; skelLayer = null; route = null; sel = null; selLayer = null;
       gskel = null; gLayer = null; G = null; gSel = null; areaLayer = null;
+      T = null; tSel = null;
       dyn = null; wpTag = null; extraEst = null; extraMeasure = null; ucCache = {}; stamp0++;
       view.setMap(m);
       recompute();
       if (mode === "sup") buildSkeleton();
       if (mode === "graph") buildGraph();
+      if (mode === "gates") buildGates();
     }
   });
   if (/[?&]test/.test(location.search)) {        // batch hook for the experiments: window.WP_TEST.run(spec)
