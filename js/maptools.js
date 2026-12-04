@@ -39,7 +39,8 @@
     { label: "warehouse_large (140 x 500)", file: "../maps/warehouse_large.map" },
     { label: "sortation_large (140 x 500)", file: "../maps/sortation_large.map" },
     { label: "Paris city (256 x 256)", file: "../maps/Paris_1_256.map" },
-    { label: "brc202d (481 x 530)", file: "../maps/brc202d.map" }
+    { label: "brc202d (481 x 530)", file: "../maps/brc202d.map" },
+    { label: "random_32_32_20 (32 x 32)", file: "../maps/random-32-32-20.map" }
   ];
 
   // file picker, drag and drop and the sample list; calls onMap(map, name)

@@ -11,7 +11,15 @@
   <main class="wide">
     <p class="toolnav"><a href="../index.html">&larr; Results</a> <span id="toolmenu"></span></p>
     <h1>PIBT-CP demo</h1>
-    <p class="lead">How PIBT scores every cell with cover points (CP) instead of a full distance table. Drag <strong>G</strong> (goal) and <strong>R</strong> (robot), edit walls, run the Dijkstra, then step the robot: it moves to the lowest-score neighbour.</p>
+    <p class="lead">How PIBT scores every cell with cover points (CP) instead of a full distance table. <strong>Small grid</strong>: every number, step by step. <strong>Example maps</strong>: the same method on a real map, with one robot step by step or many robots running the full planner.</p>
+
+    <div class="tabs" role="tablist" aria-label="Demo">
+      <button class="tab" role="tab" id="tab-small" aria-selected="true" aria-controls="pane-small">Small grid</button>
+      <button class="tab" role="tab" id="tab-map" aria-selected="false" aria-controls="pane-map">Example maps</button>
+    </div>
+
+    <div id="pane-small" role="tabpanel" aria-labelledby="tab-small">
+    <p class="small">Drag <strong>G</strong> (goal) and <strong>R</strong> (robot), edit walls, run the Dijkstra, then step the robot: it moves to the lowest-score neighbour.</p>
 
     <div class="tool">
       <div class="panel">
@@ -69,9 +77,72 @@
         <div class="gridwrap wide2"><div id="grid2" class="dgrid detail" role="grid" aria-label="Detailed grid"></div></div>
       </div>
     </div>
+    </div>
+
+    <div id="pane-map" role="tabpanel" aria-labelledby="tab-map" hidden>
+    <div class="tool">
+      <div class="panel">
+        <div>
+          <h2>Map</h2>
+          <select id="m-sample" aria-label="Example map"></select>
+          <p class="small" style="margin:6px 0">or open a .map file:</p>
+          <input id="m-file" type="file" accept=".map,.txt">
+          <div id="m-drop" class="drop" style="margin-top:8px">drop a .map file here</div>
+          <p id="m-status" class="small"></p>
+        </div>
+        <div>
+          <h2>Settings</h2>
+          <label>R: reach of a cell's list (steps) <span class="val" id="m-rv"></span><input id="m-r" type="range" min="4" max="40" value="24"></label>
+          <label>C: CP spacing (steps) <span class="val" id="m-cv"></span><input id="m-c" type="range" min="1" max="20" value="11"></label>
+        </div>
+        <div>
+          <h2>Robots</h2>
+          <label><input type="radio" name="m-what" value="one" checked> one robot, step by step</label>
+          <label><input type="radio" name="m-what" value="many"> many robots, the full planner</label>
+        </div>
+        <div id="one-panel">
+          <h2>One robot</h2>
+          <p class="small" style="margin:0 0 4px">Clicking a cell:</p>
+          <label><input type="radio" name="m-click" value="goal" checked> puts the goal there</label>
+          <label><input type="radio" name="m-click" value="start"> puts the robot there</label>
+          <label><input type="radio" name="m-click" value="inspect"> shows its CPs and its score</label>
+          <div class="btns" style="margin-top:8px"><button id="m-run" type="button">Run Dijkstra</button></div>
+          <label style="margin-top:6px">CPs settled <span class="val" id="m-dkv"></span><input id="m-dk" type="range" min="0" max="0" value="0" disabled></label>
+          <div class="btns" style="margin-top:8px"><button id="m-step" type="button">Step</button><button id="m-play" type="button">Play</button><button id="m-home" type="button">Back to start</button></div>
+          <p id="m-onenote" class="small" style="margin:4px 0 0"></p>
+          <label style="margin-top:8px"><input id="m-show-scores" type="checkbox" checked> colour cells by score</label>
+          <label><input id="m-show-win" type="checkbox" checked> exact window around the goal</label>
+          <label><input id="m-show-cp" type="checkbox" checked> cover points</label>
+        </div>
+        <div id="many-panel" hidden>
+          <h2>Many robots</h2>
+          <label>Robots <span class="val" id="m-nv"></span><input id="m-n" type="range" min="1" max="2000" value="1000"></label>
+          <label>Speed <select id="m-speed" aria-label="Speed"><option value="500">2 steps / s</option><option value="100" selected>10 steps / s</option><option value="0">as fast as it plans</option></select></label>
+          <div class="btns" style="margin-top:8px"><button id="s-new" type="button">New robots</button><button id="s-step" type="button">Step</button><button id="s-play" type="button">Play</button></div>
+          <label style="margin-top:6px"><input id="s-goals" type="checkbox"> show goals</label>
+          <p class="small" style="margin:6px 0 0">The planner of PIBT-CP.cpp, run in the browser. Every robot gets a random goal; when it gets there, it gets a new one (not the 2024 task scheduler).</p>
+        </div>
+        <div>
+          <h2>Numbers</h2>
+          <dl class="stats" id="m-stats"></dl>
+        </div>
+        <div>
+          <div id="one-legend" class="legend"><span><i style="background:#1971c2"></i>cover point</span><span><i style="background:rgba(224,49,49,.45)"></i>exact window</span><span><i style="background:#e8590c"></i>goal</span><span><i style="background:#2f9e44"></i>robot and path</span><span><i style="background:linear-gradient(90deg,#0c2c84,#41b6c4,#ffffcc)"></i>score: near to far</span></div>
+          <div id="many-legend" class="legend" hidden><span><i style="background:#2f9e44"></i>moved</span><span><i style="background:#1971c2"></i>turned</span><span><i style="background:#e8590c"></i>waited</span><span><i style="background:#c2255c"></i>goal</span></div>
+        </div>
+      </div>
+      <div>
+        <div class="btns" style="margin-bottom:6px"><button id="zin" type="button">+</button><button id="zout" type="button">&minus;</button><button id="fit" type="button">Fit</button><span class="small">scroll to zoom, drag to move; zoom in to see the numbers</span></div>
+        <div class="stage"><canvas id="canvas"></canvas><div id="hover" class="hover" hidden></div></div>
+        <p id="m-info" class="info small"></p>
+      </div>
+    </div>
+    </div>
   </main>
   <div id="ghost" class="ghost" hidden></div>
   <script src="../js/toolmenu.js"></script>
   <script src="../js/coverdemo.js"></script>
+  <script src="../js/maptools.js"></script>
+  <script src="../js/coverdemo-map.js"></script>
 </body>
 </html>

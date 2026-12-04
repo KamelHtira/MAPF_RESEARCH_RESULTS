@@ -5,7 +5,7 @@
   var TOOLS = [
     { href: "tools/waypoints.html", name: "Map views", desc: "cover points, route waypoints, junction clusters and region gates of a map" },
     { href: "tools/lanes.html", name: "Guidance algorithms", desc: "one-way lanes on a map" },
-    { href: "tools/coverdemo.html", name: "PIBT-CP demo", desc: "a small grid, step by step: lists, Dijkstra, robot steps" }
+    { href: "tools/coverdemo.html", name: "PIBT-CP demo", desc: "a small grid step by step, and the example maps with one robot or many" }
   ];
   var host = document.getElementById("toolmenu");
   if (!host) { return; }
