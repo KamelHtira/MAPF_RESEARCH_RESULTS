@@ -8,6 +8,8 @@
   var $ = function (id) { return document.getElementById(id); };
   var NONE = 0xFFFF, INF = 1 << 30, UNREACH = 60000;
   var NA = -2, FW = 0, CR = 1, CCR = 2, WAIT = 3;               // actions of the 2024 start kit
+  var DEADLINE_MS = 900;                        // PIBT stops here, as in PIBT-CP.cpp; robots not planned yet wait
+  var MAX_LIST = 150e6;                         // most list entries the page will build (about 1 GB)
 
   var view = new MapTools.MapView($("canvas"));
   var map = null, mapName = "", CPS = null;
@@ -50,6 +52,7 @@
     var mcp = cell.length, coverOf = new Int32Array(n).fill(-1);
     for (i = 0; i < mcp; i++) { coverOf[cell[i]] = i; }
     var listStart = new Int32Array(n + 1), edgeStart = new Int32Array(mcp + 1), listCp, listSteps, edgeTo, edgeCost, listAt, edgeAt;
+    var entries = 0;
     for (var pass = 0; pass < 2; pass++) {
       if (pass === 1) {
         for (u = 0; u < n; u++) { listStart[u + 1] += listStart[u]; }
@@ -68,10 +71,16 @@
             if (other) { edgeTo[edgeAt[i]] = coverOf[t]; edgeCost[edgeAt[i]++] = steps[t]; }
           }
         }
+        if (pass === 0 && (entries += rc) > MAX_LIST) {
+          clear();
+          throw new Error("R = " + R + " with CP spacing " + C + " needs too much memory on this map. Use a bigger spacing or a smaller R.");
+        }
         clear();
       }
     }
-    return { R: R, C: C, nb: nb, cell: cell, coverOf: coverOf, listStart: listStart, listCp: listCp, listSteps: listSteps,
+    var bytes = [nb, steps, reached, coverOf, listStart, listCp, listSteps, edgeStart, edgeTo, edgeCost]
+      .reduce(function (sum, a) { return sum + a.byteLength; }, 0);
+    return { map: m, bytes: bytes, R: R, C: C, nb: nb, cell: cell, coverOf: coverOf, listStart: listStart, listCp: listCp, listSteps: listSteps,
              edgeStart: edgeStart, edgeTo: edgeTo, edgeCost: edgeCost, search: search, steps: steps, reached: reached,
              clear: clear, ms: performance.now() - t0 };
   }
@@ -259,7 +268,7 @@
     this.prevRes = new Int32Array(n).fill(-1); this.nextRes = new Int32Array(n).fill(-1);
     this.at = new Int32Array(n).fill(-1);
     for (i = 0; i < count; i++) { this.at[this.loc[i]] = i; }
-    this.step = 0; this.done = 0; this.errors = 0; this.lastMs = 0; this.totalMs = 0; this.maxMs = 0; this.tablesMade = 0;
+    this.step = 0; this.done = 0; this.errors = 0; this.lastMs = 0; this.totalMs = 0; this.maxMs = 0; this.tablesMade = 0; this.cut = 0;
   }
   Sim.prototype.newGoal = function (i) {
     var g;
@@ -286,7 +295,10 @@
       var t = Math.abs(directionOf(diff) - dir[a]);
       return t === 3 ? 1 : t;
     }
+    var deadline = performance.now() + DEADLINE_MS, calls = 0, aborted = false;
     function getNextLoc(a, b) {
+      if (aborted) { return false; }
+      if ((++calls & 255) === 0 && performance.now() > deadline) { aborted = true; return false; }
       var tab = self.tables[a], opts = [];
       for (var d = 0; d < 4; d++) { var v = nb[loc[a] * 4 + d]; if (v >= 0) { opts.push([v, dist(tab, v, tab.D)]); } }
       opts.sort(function (x, y) {                 // lower score; on equal a free cell first, then fewer turns
@@ -305,7 +317,8 @@
       }
       return false;
     }
-    for (i = 0; i < n; i++) { var id = this.order[i]; if (next[id] === -1) { getNextLoc(id, -1); } }
+    for (i = 0; i < n && !aborted; i++) { var id = this.order[i]; if (next[id] === -1) { getNextLoc(id, -1); } }
+    if (aborted) { this.cut++; }
 
     var actions = new Int8Array(n).fill(NA), visited = new Uint8Array(n);
     function getNextAction(a) {
@@ -485,13 +498,16 @@
   function clickMode() { return document.querySelector("input[name=m-click]:checked").value; }
   function stats(rows) { $("m-stats").innerHTML = rows.map(function (r) { return "<dt>" + r[0] + "</dt><dd>" + r[1] + "</dd>"; }).join(""); }
   function fmt(x) { return Number(x).toLocaleString("en-US"); }
+  function size(b) { return b < 1e6 ? (b / 1e3).toFixed(1) + " KB" : (b / 1e6).toFixed(1) + " MB"; }
+  function tableBytes(t) { return t.win.byteLength + t.D.byteLength; }
   function refresh() {
     if (!map || !CPS) { view.draw(); return; }
     var K = CPS, isOne = mode() === "one";
     $("one-panel").hidden = !isOne; $("many-panel").hidden = isOne;
     $("one-legend").hidden = !isOne; $("many-legend").hidden = isOne;
     var rows = [["map", map.rows + " x " + map.cols], ["free cells", fmt(map.free)], ["cover points", fmt(K.cell.length)],
-                ["list entries (stored once)", fmt(K.listCp.length)], ["built in", Math.round(K.ms) + " ms"]];
+                ["list entries (stored once)", fmt(K.listCp.length)], ["built in", Math.round(K.ms) + " ms"],
+                ["memory: map data", size(K.bytes)]];
     if (isOne) {
       var total = one.table ? one.table.order.length : 0;
       $("m-dk").max = total; $("m-dk").value = one.k; $("m-dk").disabled = !one.table;
@@ -499,13 +515,15 @@
       $("m-onenote").textContent = one.note;
       if (one.table) {
         rows.push(["per goal: window cells", fmt(one.table.winCells)], ["per goal: CP distances", fmt(K.cell.length)],
-                  ["a full table would hold", fmt(map.free)]);
+                  ["a full table would hold", fmt(map.free)], ["memory: this goal table", size(tableBytes(one.table))]);
       }
       if (one.path.length) { rows.push(["robot steps", (one.path.length - 1) + (one.full && one.full[one.start] >= 0 ? " (shortest " + one.full[one.start] + ")" : "")]); }
     } else if (sim) {
       rows.push(["robots", fmt(sim.n)], ["step", fmt(sim.step)], ["tasks finished", fmt(sim.done)],
                 ["planning, last step", sim.lastMs.toFixed(1) + " ms"], ["planning, mean / max", (sim.step ? sim.totalMs / sim.step : 0).toFixed(1) + " / " + sim.maxMs.toFixed(1) + " ms"],
-                ["goal tables made", fmt(sim.tablesMade)]);
+                ["goal tables made", fmt(sim.tablesMade)],
+                ["memory: goal tables", size(sim.tables.reduce(function (sum, t) { return sum + (t ? tableBytes(t) : 0); }, 0))]);
+      if (sim.cut) { rows.push(["steps cut at " + DEADLINE_MS + " ms", fmt(sim.cut)]); }
       if (sim.errors) { rows.push(["steps with a collision (nobody moved)", sim.errors]); }
     }
     stats(rows);
@@ -551,7 +569,18 @@
   function rebuild(keepPoints) {
     stop();
     var R = +$("m-r").value, C = Math.min(+$("m-c").value, (R - 1) >> 1);
-    CPS = buildCovers(map, R, C);
+    try {
+      CPS = buildCovers(map, R, C);
+      $("m-status").textContent = mapName; $("m-status").className = "small";
+    } catch (e) {
+      if (!CPS || CPS.map !== map) {              // a new map: fall back to the default settings
+        $("m-r").value = 24; $("m-c").value = 11;
+        CPS = buildCovers(map, 24, 11);
+      }
+      $("m-r").value = CPS.R; $("m-c").value = CPS.C;   // the sliders show the settings in use
+      $("m-status").textContent = e instanceof RangeError ? "Not enough memory for these settings." : e.message;
+      $("m-status").className = "small bad";
+    }
     if (!keepPoints || one.goal < 0) { defaultPair(); }
     one.inspect = -1;
     resetOne(false);
