@@ -118,8 +118,15 @@
           <h2>Many robots</h2>
           <label>Robots <span class="val" id="m-nv"></span><input id="m-n" type="range" min="1" max="2000" value="1000"></label>
           <label>Speed <select id="m-speed" aria-label="Speed"><option value="500">2 steps / s</option><option value="100" selected>10 steps / s</option><option value="0">as fast as it plans</option></select></label>
-          <div class="btns" style="margin-top:8px"><button id="s-new" type="button">New robots</button><button id="s-step" type="button">Step</button><button id="s-play" type="button">Play</button></div>
+          <div class="btns" style="margin-top:8px"><button id="s-new" type="button">New robots</button><button id="s-again" type="button">Restart</button><button id="s-step" type="button">Step</button><button id="s-play" type="button">Play</button></div>
           <label style="margin-top:6px"><input id="s-goals" type="checkbox"> show goals</label>
+          <label><input id="s-stuck" type="checkbox"> new random priority for a robot stuck for 50 steps</label>
+          <label><input id="s-circle" type="checkbox"> circle a robot (click it)</label>
+          <label>robot number <input id="s-robot" type="number" min="0" step="1" style="width:6em"></label>
+          <p class="small" style="margin:8px 0 2px">Bottleneck file (.json from <a href="custom.html">Custom guidance</a>):</p>
+          <input id="s-file" type="file" accept=".json">
+          <p id="s-bstatus" class="small" style="margin:4px 0"></p>
+          <label>In the corridors <select id="s-control" disabled><option value="none">no control</option><option value="auto">automatic, by width</option><option value="alternate">alternate, with waiting lines</option><option value="keepright">two one-way lanes</option></select></label>
           <p class="small" style="margin:6px 0 0">The planner of PIBT-CP.cpp, run in the browser. Every robot gets a random goal; when it gets there, it gets a new one (not the 2024 task scheduler).</p>
         </div>
         <div>
@@ -128,7 +135,7 @@
         </div>
         <div>
           <div id="one-legend" class="legend"><span><i style="background:#1971c2"></i>cover point</span><span><i style="background:rgba(224,49,49,.45)"></i>exact window</span><span><i style="background:#e8590c"></i>goal</span><span><i style="background:#2f9e44"></i>robot and path</span><span><i style="background:linear-gradient(90deg,#0c2c84,#41b6c4,#ffffcc)"></i>score: near to far</span></div>
-          <div id="many-legend" class="legend" hidden><span><i style="background:#2f9e44"></i>moved</span><span><i style="background:#1971c2"></i>turned</span><span><i style="background:#e8590c"></i>waited</span><span><i style="background:#c2255c"></i>goal</span></div>
+          <div id="many-legend" class="legend" hidden><span><i style="background:#2f9e44"></i>moved</span><span><i style="background:#1971c2"></i>turned</span><span><i style="background:#e8590c"></i>waited</span><span><i style="background:#c2255c"></i>goal</span><span><i style="background:#7048e8"></i>in a waiting line</span></div>
         </div>
       </div>
       <div>
@@ -143,6 +150,8 @@
   <script src="../js/toolmenu.js"></script>
   <script src="../js/coverdemo.js"></script>
   <script src="../js/maptools.js"></script>
+  <script src="../js/coverdemo-control.js"></script>
+  <script src="../js/coverdemo-lanes.js"></script>
   <script src="../js/coverdemo-map.js"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-/* Shared code of the map tools (tools/waypoints.html, tools/lanes.html):
+/* Shared code of the map tools (tools/waypoints.html, tools/guidance.html, tools/custom.html):
    reading a .map file into a matrix, loading it (file picker, drag and drop, sample maps) and a zoomable canvas. */
 (function () {
   "use strict";
@@ -100,8 +100,11 @@
     this.scale = 1; this.ox = 0; this.oy = 0;
     this.onClick = null;
     this.onMove = null;
+    this.onDown = null;        // (cell, event) on a left press: return true to draw with this drag instead of moving the map
+    this.onDrag = null;        // (cell, event) while drawing
+    this.onUp = null;          // drawing ended
     this.autoFit = true;       // keep the whole map in view until the user zooms or moves it
-    var drag = null, moved = false;
+    var drag = null, moved = false, drawing = false;
 
     function resize() {
       var rect = canvas.getBoundingClientRect();
@@ -122,6 +125,7 @@
     }, { passive: false });
     canvas.addEventListener("pointerdown", function (e) {
       canvas.setPointerCapture(e.pointerId);
+      if (self.onDown && e.button === 0 && self.onDown(self.cellAt(e), e)) { drawing = true; return; }
       drag = { x: e.clientX, y: e.clientY, ox: self.ox, oy: self.oy };
       moved = false;
     });
@@ -131,9 +135,13 @@
         if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
         if (moved) { self.autoFit = false; self.ox = drag.ox + dx; self.oy = drag.oy + dy; self.draw(); }
       }
+      if (drawing && self.onDrag) { self.onDrag(self.cellAt(e), e); }
       if (self.onMove) { var c = self.cellAt(e); self.onMove(c, e); }
     });
+    function stopDrawing() { if (drawing) { drawing = false; if (self.onUp) self.onUp(); } }
+    canvas.addEventListener("pointercancel", function () { drag = null; stopDrawing(); });
     canvas.addEventListener("pointerup", function (e) {
+      if (drawing) { stopDrawing(); return; }
       var wasClick = drag && !moved;
       drag = null;
       if (wasClick && self.onClick) self.onClick(self.cellAt(e), e);

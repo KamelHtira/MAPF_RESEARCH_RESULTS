@@ -5,6 +5,7 @@
   var TOOLS = [
     { href: "tools/waypoints.html", name: "Map views", desc: "cover points, route waypoints, junction clusters and region gates of a map" },
     { href: "tools/lanes.html", name: "Guidance algorithms", desc: "one-way lanes on a map" },
+    { href: "tools/custom.html", name: "Custom guidance", desc: "draw corridors and waiting lines on a map by hand" },
     { href: "tools/coverdemo.html", name: "PIBT-CP demo", desc: "a small grid step by step, and the example maps with one robot or many" }
   ];
   var host = document.getElementById("toolmenu");

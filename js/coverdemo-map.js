@@ -10,15 +10,21 @@
   var NA = -2, FW = 0, CR = 1, CCR = 2, WAIT = 3;               // actions of the 2024 start kit
   var DEADLINE_MS = 900;                        // PIBT stops here, as in PIBT-CP.cpp; robots not planned yet wait
   var MAX_LIST = 150e6;                         // most list entries the page will build (about 1 GB)
+  var STUCK_STEPS = 50;                         // stuck: this many steps without getting closer to the goal
+  var redrawStuck = false;                      // the "stuck" checkbox (not in PIBT-CP.cpp)
 
   var view = new MapTools.MapView($("canvas"));
   var map = null, mapName = "", CPS = null;
   var one = { goal: -1, start: -1, robot: -1, path: [], table: null, k: 0, Dv: null, full: null, note: "", inspect: -1 };
   var sim = null, oneTimer = null, simTimer = null, dijTimer = null, rebuildTimer = null;
   var scoreImg = null, winImg = null;
+  var circled = -1;                             // the robot with the circle around it
+  var corridors = null;                         // from a bottleneck file, for the corridor control
+  var lanes = null, lanesKey = "", fileLanes = null, fileData = null, autoCorr = null;                             // keep-right lanes in those corridors
 
   // ---------- cover points (once per map) ----------
-  function buildCovers(m, R, C) {
+  // cost (optional): cost[cell * 4 + direction] of every move, for lanes; without it every move costs 1
+  function buildCovers(m, R, C, cost) {
     var t0 = performance.now(), rows = m.rows, cols = m.cols, n = rows * cols, grid = m.grid;
     var nb = new Int32Array(n * 4).fill(-1);
     for (var u = 0; u < n; u++) {
@@ -37,7 +43,32 @@
           if (v >= 0 && steps[v] === NONE) { steps[v] = steps[x] + 1; reached[rc++] = v; }
         }
       }
+      if (cost) { drive(src); }
       return rc;
+    }
+    // with costs: the cells stay the ones within lim steps, but steps[x] becomes the cheapest way of driving from x to src
+    var best = cost ? new Uint16Array(n) : null, buckets = [];
+    function drive(src) {
+      var i, left = 1;
+      for (i = 0; i < rc; i++) { best[reached[i]] = NONE; }
+      best[src] = 0; buckets[0] = [src];
+      for (var d = 0; left > 0; d++) {
+        var bucket = buckets[d];
+        if (!bucket) { continue; }
+        buckets[d] = null;
+        for (i = 0; i < bucket.length; i++) {
+          var y = bucket[i];
+          left--;
+          if (best[y] !== d) { continue; }
+          for (var e = 0; e < 4; e++) {
+            var x = nb[y * 4 + e];
+            if (x < 0 || steps[x] === NONE) { continue; }
+            var through = d + cost[x * 4 + (e + 2) % 4];            // the move from x to y
+            if (through < best[x]) { best[x] = through; (buckets[through] || (buckets[through] = [])).push(x); left++; }
+          }
+        }
+      }
+      for (i = 0; i < rc; i++) { steps[reached[i]] = best[reached[i]]; }
     }
     function clear() { for (var i = 0; i < rc; i++) { steps[reached[i]] = NONE; } }
 
@@ -80,7 +111,7 @@
     }
     var bytes = [nb, steps, reached, coverOf, listStart, listCp, listSteps, edgeStart, edgeTo, edgeCost]
       .reduce(function (sum, a) { return sum + a.byteLength; }, 0);
-    return { map: m, bytes: bytes, R: R, C: C, nb: nb, cell: cell, coverOf: coverOf, listStart: listStart, listCp: listCp, listSteps: listSteps,
+    return { map: m, bytes: bytes, R: R, C: C, nb: nb, cost: cost || null, cell: cell, coverOf: coverOf, listStart: listStart, listCp: listCp, listSteps: listSteps,
              edgeStart: edgeStart, edgeTo: edgeTo, edgeCost: edgeCost, search: search, steps: steps, reached: reached,
              clear: clear, ms: performance.now() - t0 };
   }
@@ -250,12 +281,17 @@
   }
   function Sim(count, seed) {
     var n = map.rows * map.cols;
+    this.seed = seed;
     this.rand = rng(seed);
     this.cells = largestPart();
     count = Math.min(count, this.cells.length - 1);
     var pick = this.cells.slice();
     for (var i = 0; i < count; i++) { var j = i + Math.floor(this.rand() * (pick.length - i)); var x = pick[i]; pick[i] = pick[j]; pick[j] = x; }
     this.n = count;
+    // each robot draws its goals from its own generator: the same seed gives the same tasks, whoever finishes first
+    this.goalRand = [];
+    for (i = 0; i < count; i++) { this.goalRand.push(rng(seed + Math.imul(i + 1, 0x9E3779B1) | 0)); }
+    this.control = null;                       // corridor control (coverdemo-control.js), if switched on
     this.loc = new Int32Array(count); this.dir = new Int8Array(count); this.goal = new Int32Array(count);
     this.p = new Float64Array(count); this.base = new Float64Array(count); this.next = new Int32Array(count).fill(-1);
     this.tables = new Array(count); this.state = new Uint8Array(count); this.fresh = new Uint8Array(count).fill(1);
@@ -269,10 +305,12 @@
     this.at = new Int32Array(n).fill(-1);
     for (i = 0; i < count; i++) { this.at[this.loc[i]] = i; }
     this.step = 0; this.done = 0; this.errors = 0; this.lastMs = 0; this.totalMs = 0; this.maxMs = 0; this.tablesMade = 0; this.cut = 0;
+    this.best = new Int32Array(count); this.since = new Int32Array(count); this.bestFor = new Int32Array(count).fill(-1); this.redrawn = 0;
   }
   Sim.prototype.newGoal = function (i) {
     var g;
-    do { g = this.cells[Math.floor(this.rand() * this.cells.length)]; } while (g === this.loc[i]);
+    var r = this.goalRand[i];
+    do { g = this.cells[Math.floor(r() * this.cells.length)]; } while (g === this.loc[i]);
     return g;
   };
   Sim.prototype.tick = function () {
@@ -285,8 +323,17 @@
       else { this.p[i] += 1; }
     }
     for (i = 0; i < n; i++) { prevRes[loc[i]] = i; }
-    this.order.sort(function (x, y) { return self.p[y] - self.p[x]; });
     for (i = 0; i < n; i++) { if (!this.tables[i]) { this.tables[i] = makeTable(this.goal[i], false); this.tablesMade++; } }
+    var ctl = this.control;
+    if (ctl) { ctl.plan(this); }
+    // the lowest score each robot has had for its goal; a stuck robot draws a new priority, which changes the planning order
+    for (i = 0; i < n; i++) {
+      var sc = dist(this.tables[i], loc[i], this.tables[i].D);
+      if (this.bestFor[i] !== this.goal[i] || sc < this.best[i]) { this.bestFor[i] = this.goal[i]; this.best[i] = sc; this.since[i] = this.step; }
+      else if (redrawStuck && this.step - this.since[i] >= STUCK_STEPS && !(ctl && ctl.waiting[i])) { this.since[i] = this.step; this.p[i] = this.rand() * 100; this.redrawn++; }
+    }
+    this.order.sort(ctl ? function (x, y) { return self.p[y] + ctl.bonus[y] - self.p[x] - ctl.bonus[x]; }
+                        : function (x, y) { return self.p[y] - self.p[x]; });
 
     function directionOf(diff) { return diff === 1 ? 0 : diff === cols ? 1 : diff === -1 ? 2 : 3; }
     function turnCount(a, to) {
@@ -299,8 +346,12 @@
     function getNextLoc(a, b) {
       if (aborted) { return false; }
       if ((++calls & 255) === 0 && performance.now() > deadline) { aborted = true; return false; }
-      var tab = self.tables[a], opts = [];
-      for (var d = 0; d < 4; d++) { var v = nb[loc[a] * 4 + d]; if (v >= 0) { opts.push([v, dist(tab, v, tab.D)]); } }
+      var tab = ctl && ctl.table[a] || self.tables[a], opts = [];
+      for (var d = 0; d < 4; d++) {
+        var v = nb[loc[a] * 4 + d];
+        if (v >= 0) { opts.push([v, dist(tab, v, tab.D) + (CPS.cost ? CPS.cost[loc[a] * 4 + d] - 1 : 0)]); }
+      }
+      if (ctl && ctl.hold[a]) { opts.push([loc[a], -1]); }      // a robot in its place of a waiting line prefers to stay
       opts.sort(function (x, y) {                 // lower score; on equal a free cell first, then fewer turns
         if (x[1] !== y[1]) { return x[1] - y[1]; }
         if (prevRes[x[0]] === prevRes[y[0]]) { return turnCount(a, x[0]) - turnCount(a, y[0]); }
@@ -310,6 +361,7 @@
         var c = opts[k][0];
         if (nextRes[c] !== -1) { continue; }
         if (b !== -1 && prevRes[c] === b) { continue; }
+        if (ctl && !ctl.mayEnter(a, loc[a], c)) { continue; }   // no turn yet: not into the corridor, even if pushed
         next[a] = c; nextRes[c] = a;
         var other = prevRes[c];
         if (other !== -1 && next[other] === -1 && !getNextLoc(other, a)) { next[a] = -1; nextRes[c] = -1; continue; }
@@ -480,6 +532,14 @@
         ctx.fillRect(u % cols + 0.5 - s / 2, ((u / cols) | 0) + 0.5 - s / 2, s, s);
       }
     }
+    if (sim.control) {
+      ctx.fillStyle = "#7048e8";
+      for (i = 0; i < sim.n; i++) {
+        if (!sim.control.waiting[i]) { continue; }
+        var h = sim.loc[i];
+        ctx.fillRect(h % cols + 0.5 - s / 2, ((h / cols) | 0) + 0.5 - s / 2, s, s);
+      }
+    }
     if (v.scale >= 10) {                        // zoomed in: which way each robot faces
       ctx.strokeStyle = "#fff"; ctx.lineWidth = 0.12;
       var dx = [1, 0, -1, 0], dy = [0, 1, 0, -1];
@@ -488,8 +548,80 @@
         ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + dx[d] * 0.4, y + dy[d] * 0.4); ctx.stroke();
       }
     }
+    if ($("s-circle").checked && circled >= 0 && circled < sim.n) {     // dark and yellow, to show on floor and wall
+      var f = sim.loc[circled];
+      ctx.beginPath(); ctx.arc(f % cols + 0.5, ((f / cols) | 0) + 0.5, Math.max(1, 9 * px), 0, 2 * Math.PI);
+      ctx.strokeStyle = "#000"; ctx.lineWidth = Math.max(0.3, 5 * px); ctx.stroke();
+      ctx.strokeStyle = "#ffd43b"; ctx.lineWidth = Math.max(0.15, 2.5 * px); ctx.stroke();
+    }
   }
-  view.layers = [layerScores, layerWindow, layerOne, layerMany].map(function (f) {
+  // keep right: the lane cells coloured by their direction, with arrows when zoomed in
+  var LANE_COLORS = ["25,113,194", "47,158,68", "232,89,12", "156,54,181"];     // east, south, west, north
+  function layerLanes(ctx, v) {
+    if (mode() !== "many" || !CPS.cost || !lanes) { return; }
+    var cols = map.cols, arrows = v.scale >= 7;
+    for (var i = 0; i < lanes.cells.length; i++) {
+      var u = lanes.cells[i], x = lanes.x[u], y = lanes.y[u], c = u % cols, r = (u / cols) | 0;
+      var way = Math.abs(x) >= Math.abs(y) ? (x > 0 ? 0 : 2) : (y > 0 ? 1 : 3);
+      ctx.fillStyle = "rgba(" + LANE_COLORS[way] + ",.28)";
+      ctx.fillRect(c, r, 1, 1);
+      if (!arrows) { continue; }
+      var mx = c + 0.5, my = r + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(mx + x * 0.38, my + y * 0.38);
+      ctx.lineTo(mx - x * 0.22 - y * 0.2, my - y * 0.22 + x * 0.2);
+      ctx.lineTo(mx - x * 0.22 + y * 0.2, my - y * 0.22 - x * 0.2);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(" + LANE_COLORS[way] + ",.75)"; ctx.fill();
+    }
+  }
+  // corridors, waiting lines and signals of the loaded bottleneck file
+  function layerCorridors(ctx, v) {
+    var act = alt();
+    if (mode() !== "many" || !act) { return; }
+    var cols = map.cols, px = 1 / v.scale;
+    function xy(u) { return [u % cols + 0.5, ((u / cols) | 0) + 0.5]; }
+    function middle(list) {
+      var x = 0, y = 0;
+      list.forEach(function (u) { x += xy(u)[0]; y += xy(u)[1]; });
+      return [x / list.length, y / list.length];
+    }
+    function cell(u, color) { ctx.fillStyle = color; ctx.fillRect(u % cols, (u / cols) | 0, 1, 1); }
+    act.corridors.forEach(function (cor, c) {
+      cor.cells.forEach(function (u) { cell(u, "rgba(250,82,82,.28)"); });
+      cor.entrances.forEach(function (e) { if (e.line) { e.line.forEach(function (u, k) { cell(u, k ? "rgba(55,178,77,.35)" : "rgba(20,83,45,.6)"); }); } });
+      var sig = sim && sim.control ? sim.control.signal[c] : null;
+      if (!sig) { return; }
+      // a light at each end: green where robots may go in now
+      cor.ends.forEach(function (k, end) {
+        var m = middle(cor.entrances[k].mouth);
+        ctx.beginPath(); ctx.arc(m[0], m[1], Math.max(0.6, 5 * px), 0, 2 * Math.PI);
+        ctx.fillStyle = !sig.draining && end !== sig.to ? "#2f9e44" : "#e03131"; ctx.fill();
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = Math.max(0.12, 1.5 * px); ctx.stroke();
+      });
+      // an arrow in the middle, pointing the way of the signal
+      var to = middle(cor.entrances[cor.ends[sig.to]].mouth), from = middle(cor.entrances[cor.ends[1 - sig.to]].mouth);
+      var mid = cor.cells.reduce(function (b, u) { return Math.abs(cor.pos.get(u) - 0.5) < Math.abs(cor.pos.get(b) - 0.5) ? u : b; }, cor.cells[0]);
+      var at = xy(mid), dx = to[0] - from[0], dy = to[1] - from[1], len = Math.sqrt(dx * dx + dy * dy) || 1, a = Math.max(1.5, 12 * px);
+      dx /= len; dy /= len;
+      ctx.beginPath();
+      ctx.moveTo(at[0] + dx * a, at[1] + dy * a);
+      ctx.lineTo(at[0] - dx * a * 0.6 - dy * a * 0.7, at[1] - dy * a * 0.6 + dx * a * 0.7);
+      ctx.lineTo(at[0] - dx * a * 0.6 + dy * a * 0.7, at[1] - dy * a * 0.6 - dx * a * 0.7);
+      ctx.closePath();
+      ctx.fillStyle = sig.draining ? "rgba(224,49,49,.85)" : "rgba(47,158,68,.85)"; ctx.fill();
+    });
+  }
+  // the robot nearest to the clicked cell, if one is close (robots are small and may be moving)
+  function circleAt(cell) {
+    var reach = Math.max(2, 12 / view.scale), best = -1, bestD = reach * reach;
+    for (var i = 0; i < sim.n; i++) {
+      var u = sim.loc[i], dr = ((u / map.cols) | 0) - cell.r, dc = u % map.cols - cell.c, d = dr * dr + dc * dc;
+      if (d <= bestD) { best = i; bestD = d; }
+    }
+    if (best >= 0) { circled = best; $("s-robot").value = best; view.draw(); }
+  }
+  view.layers = [layerScores, layerWindow, layerOne, layerLanes, layerCorridors, layerMany].map(function (f) {
     return function (ctx, v) { if (CPS) { f(ctx, v); } };          // nothing to draw while a new map is being built
   });
 
@@ -523,6 +655,11 @@
                 ["planning, last step", sim.lastMs.toFixed(1) + " ms"], ["planning, mean / max", (sim.step ? sim.totalMs / sim.step : 0).toFixed(1) + " / " + sim.maxMs.toFixed(1) + " ms"],
                 ["goal tables made", fmt(sim.tablesMade)],
                 ["memory: goal tables", size(sim.tables.reduce(function (sum, t) { return sum + (t ? tableBytes(t) : 0); }, 0))]);
+      var stuck = 0;
+      for (var i = 0; i < sim.n; i++) { if (sim.step - sim.since[i] >= STUCK_STEPS) { stuck++; } }
+      rows.push(["no closer to goal for " + STUCK_STEPS + " steps", fmt(stuck)]);
+      if (sim.control) { rows.push(["in waiting lines", fmt(sim.control.count)], ["signal changes", fmt(sim.control.switches)]); }
+      if (sim.redrawn) { rows.push(["new priorities for stuck robots", fmt(sim.redrawn)]); }
       if (sim.cut) { rows.push(["steps cut at " + DEADLINE_MS + " ms", fmt(sim.cut)]); }
       if (sim.errors) { rows.push(["steps with a collision (nobody moved)", sim.errors]); }
     }
@@ -550,7 +687,91 @@
     if ((!which || which === "sim") && simTimer) { clearTimeout(simTimer); simTimer = null; $("s-play").textContent = "Play"; }
     if ((!which || which === "dij") && dijTimer) { clearInterval(dijTimer); dijTimer = null; }
   }
-  function newSim() { stop("sim"); sim = new Sim(+$("m-n").value, (Math.random() * 1e9) | 0); refresh(); }
+  function newSim(seed) {
+    stop("sim"); circled = -1; $("s-robot").value = "";
+    sim = new Sim(+$("m-n").value, typeof seed === "number" ? seed : (Math.random() * 1e9) | 0);
+    setControl();
+    refresh();
+  }
+  function controlMode() { return corridors ? $("s-control").value : "none"; }
+  // the lanes belong to the map data: keep right needs the cover points built with the cost of the moves
+  function laneCost() {
+    var m = controlMode();
+    if ((m !== "keepright" && m !== "auto") || mode() !== "many") { return null; }
+    if (lanesKey !== m) { lanes = null; lanesKey = m; }
+    if (!lanes) {
+      var list = [], pair = function (p) { return p[0] * map.cols + p[1]; };
+      if (fileLanes && (m === "auto" || !corridors.corridors.length)) {                         // lanes of the file, found by the tool for the wide corridors
+        lanes = CorridorLanes.fromList(map.grid, map.rows, map.cols, fileLanes);
+      } else {
+        fileData.areas.forEach(function (a) {
+          if (a.corridor && (m === "keepright" || a.control === "lanes")) {
+            list.push({ cells: a.corridor.cells.map(pair),
+                        mouths: a.corridor.entrances.reduce(function (l, e) { return l.concat(e.cells.map(pair)); }, []) });
+          }
+        });
+        lanes = list.length ? CorridorLanes.corridorLanes(map.grid, map.rows, map.cols, list) : null;
+        if (lanes) { lanes.cost = CorridorLanes.costsOf(map.grid, map.rows, map.cols, lanes); }
+      }
+    }
+    return lanes ? lanes.cost : null;
+  }
+  // the corridors where robots take turns: all of them, or only the 1 wide ones
+  function alt() {
+    var m = controlMode();
+    return m === "alternate" ? corridors : m === "auto" ? autoCorr : null;
+  }
+  // the corridor control was changed: keep right on or off rebuilds the map data and restarts the same robots
+  function controlChanged() {
+    if (!CPS) { return; }
+    var cost = laneCost();
+    if (cost !== CPS.cost) {
+      var seed = sim ? sim.seed : undefined;
+      rebuild(true, seed);
+    } else { setControl(); }
+    refresh();
+  }
+  // switch the alternating control of the running robots on or off
+  function setControl() {
+    if (!sim) { return; }
+    var act = alt();
+    if (!act || !act.corridors.length) { sim.control = null; return; }
+    sim.control = new CorridorControl.Control(act, {
+      nb: CPS.nb, dist: dist, makeTable: function (cell) { return makeTable(cell, false); } }, sim.n);
+  }
+  function loadCorridors(file) {
+    var status = $("s-bstatus"), forMap = map;
+    var reader = new FileReader();
+    reader.onload = function () {
+      if (map !== forMap) { return; }
+      try {
+        var data = JSON.parse(reader.result);
+        var lay = CorridorControl.layout(data, map.rows, map.cols, map.grid);
+        if (!lay.corridors.length && !(Array.isArray(data.lanes) && data.lanes.length)) { throw new Error("The file has no corridor and no lanes."); }
+        var turns = CorridorControl.layout(data, map.rows, map.cols, map.grid, function (a) { return a.control !== "lanes" && a.control !== "none"; });
+        corridors = lay; lanes = null; lanesKey = ""; fileData = data; autoCorr = turns;
+        fileLanes = Array.isArray(data.lanes) ? data.lanes : null;
+        status.className = "small";
+        status.textContent = (!lay.corridors.length ? fileLanes.length.toLocaleString("en-US") + " lane cells" :
+          lay.corridors.length + (lay.corridors.length > 1 ? " corridors" : " corridor")) + " from " + file.name +
+          (data.areas.some(function (a) { return a.control; }) ? " (" + turns.corridors.length + " take turns, " +
+            data.areas.filter(function (a) { return a.control === "lanes"; }).length + " with lanes)" : "");
+        $("s-control").disabled = false;
+        if ($("s-control").value === "none") { $("s-control").value = "auto"; }
+        controlChanged();
+      } catch (e) {
+        status.className = "small bad";
+        status.textContent = e instanceof SyntaxError ? "This is not a JSON file." : e.message;
+      }
+      refresh();
+    };
+    reader.readAsText(file);
+  }
+  function clearCorridors() {
+    corridors = null; lanes = null; fileLanes = null; fileData = null; autoCorr = null;
+    $("s-file").value = ""; $("s-bstatus").textContent = "";
+    $("s-control").value = "none"; $("s-control").disabled = true;
+  }
   function simLoop() {
     var delay = +$("m-speed").value, t0 = performance.now();
     do { sim.tick(); } while (delay === 0 && performance.now() - t0 < 30);
@@ -566,11 +787,11 @@
     for (i = 0; i < part.length; i++) { if (d[part[i]] > d[far2]) { far2 = part[i]; } }
     one.goal = far; one.start = far2;
   }
-  function rebuild(keepPoints) {
+  function rebuild(keepPoints, seed) {
     stop();
     var R = +$("m-r").value, C = Math.min(+$("m-c").value, (R - 1) >> 1);
     try {
-      CPS = buildCovers(map, R, C);
+      CPS = buildCovers(map, R, C, laneCost());
       $("m-status").textContent = mapName; $("m-status").className = "small";
     } catch (e) {
       if (!CPS || CPS.map !== map) {              // a new map: fall back to the default settings
@@ -585,11 +806,12 @@
     one.inspect = -1;
     resetOne(false);
     sim = null;
-    if (mode() === "many") { newSim(); } else { runDijkstra(true); }
+    if (mode() === "many") { newSim(seed); } else { runDijkstra(true); }
     refresh();
   }
   function onMap(m, name) {
     map = m; mapName = name;
+    clearCorridors();
     view.setMap(m);
     $("m-n").max = Math.max(1, Math.min(5000, Math.floor(m.free / 2)));
     $("m-n").value = m.free > 10000 ? 1000 : Math.min(100, Math.floor(m.free / 4));
@@ -598,7 +820,7 @@
 
   view.onClick = function (cell) {
     if (!cell || !map) { return; }
-    if (mode() !== "one") { return; }
+    if (mode() !== "one") { if (sim && $("s-circle").checked) { circleAt(cell); } return; }
     var u = cell.u, cm = clickMode();
     if (cm === "inspect") { one.inspect = map.grid[u] ? -1 : u; refresh(); return; }
     if (map.grid[u]) { one.note = "That cell is a wall."; refresh(); return; }
@@ -616,6 +838,7 @@
     } else if (mode() === "many" && sim && sim.at[u] >= 0) {
       var i = sim.at[u];
       txt += " · robot " + i + ", goal " + rc(sim.goal[i]) + (sim.tables[i] ? ", score " + dist(sim.tables[i], u, sim.tables[i].D) : "");
+      if (sim.control && sim.control.waiting[i]) { txt += " · in a waiting line"; }
     }
     if (CPS.coverOf[u] >= 0) { txt += " · CP" + CPS.coverOf[u]; }
     hv.textContent = txt; hv.hidden = false;
@@ -630,7 +853,7 @@
     $("m-play").textContent = "Pause";
     oneTimer = setInterval(function () { if (!stepOne()) { stop("one"); } }, 60);
   });
-  ["m-show-scores", "m-show-win", "m-show-cp", "s-goals"].forEach(function (id) { $(id).addEventListener("change", function () { view.draw(); }); });
+  ["m-show-scores", "m-show-win", "m-show-cp", "s-goals", "s-circle"].forEach(function (id) { $(id).addEventListener("change", function () { view.draw(); }); });
   ["m-r", "m-c"].forEach(function (id) {
     $(id).addEventListener("input", function () {
       $("m-rv").textContent = $("m-r").value; $("m-cv").textContent = $("m-c").value;
@@ -639,11 +862,26 @@
     });
   });
   Array.prototype.forEach.call(document.querySelectorAll("input[name=m-what]"), function (r) {
-    r.addEventListener("change", function () { stop(); if (mode() === "many" && !sim) { newSim(); } refresh(); });
+    r.addEventListener("change", function () {
+      stop();
+      if (CPS && laneCost() !== CPS.cost) { rebuild(true, sim ? sim.seed : undefined); }       // lanes only for many robots
+      if (mode() === "many" && !sim) { newSim(); }
+      refresh();
+    });
   });
   $("m-n").addEventListener("input", function () { $("m-nv").textContent = $("m-n").value; });
   $("m-n").addEventListener("change", function () { if (map) { newSim(); } });
-  $("s-new").addEventListener("click", newSim);
+  $("s-new").addEventListener("click", function () { newSim(); });
+  $("s-again").addEventListener("click", function () { if (map) { newSim(sim ? sim.seed : undefined); } });
+  $("s-file").addEventListener("change", function () { if (map && CPS && this.files[0]) { loadCorridors(this.files[0]); } });
+  $("s-control").addEventListener("change", controlChanged);
+  $("s-robot").addEventListener("input", function () {
+    circled = this.value === "" ? -1 : Math.floor(+this.value);
+    if (circled >= 0) { $("s-circle").checked = true; }
+    view.draw();
+  });
+  redrawStuck = $("s-stuck").checked;
+  $("s-stuck").addEventListener("change", function () { redrawStuck = this.checked; });
   $("s-step").addEventListener("click", function () { stop("sim"); if (!sim) { newSim(); } sim.tick(); refresh(); });
   $("s-play").addEventListener("click", function () {
     if (simTimer) { stop("sim"); return; }

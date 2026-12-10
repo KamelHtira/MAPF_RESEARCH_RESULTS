@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Custom guidance | MAPF Research Results</title>
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="../css/tools.css">
+  <style>
+    #list, #entrances { font-size: 0.8rem; width: 100%; }
+    #list th, #list td, #entrances th, #entrances td { padding: 3px 5px; }
+    #list tbody tr, #entrances tbody tr { cursor: pointer; }
+    #list tbody tr.on, #entrances tbody tr.on { background: var(--head); }
+    .opts { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; margin: 8px 0; }
+    .opts legend { font-size: 0.85rem; padding: 0 4px; }
+    .opts label { display: block; font-size: 0.85rem; margin: 2px 0; }
+    .opts kbd { font-size: 0.75rem; opacity: 0.7; }
+    #brush { width: 4.5em; font: inherit; padding: 1px 4px; }
+    #canvas { cursor: crosshair; touch-action: none; }
+    #canvas.move { cursor: grab; }
+  </style>
+</head>
+<body>
+  <main class="wide">
+    <p class="toolnav"><a href="../index.html">&larr; Results</a> <span id="toolmenu"></span></p>
+    <h1>Custom guidance</h1>
+    <p class="lead">Put the corridors and waiting lines on a map by hand; nothing is searched for. In each corridor the robots take turns. Draw the corridor, mark its two entrances, drag a waiting line out from each, then download the file and load it in the <a href="coverdemo.html">PIBT-CP demo</a> (Bottleneck file).</p>
+
+    <div class="tool">
+      <div class="panel">
+        <div>
+          <h2>Map</h2>
+          <select id="sample" aria-label="Sample map"></select>
+          <p class="small" style="margin:6px 0">or open a .map file:</p>
+          <input id="file" type="file" accept=".map,.txt">
+          <div id="drop" class="drop" style="margin-top:8px">drop a .map file here</div>
+          <p id="status" class="small"></p>
+
+          <fieldset class="opts">
+            <legend>Tool</legend>
+            <label><input type="radio" name="tool" value="move"> move the map <kbd>M</kbd></label>
+            <label><input type="radio" name="tool" value="corridor" checked> draw corridor <kbd>C</kbd></label>
+            <label><input type="radio" name="tool" value="entrance"> mark an entrance <kbd>N</kbd></label>
+            <label><input type="radio" name="tool" value="line"> draw a waiting line <kbd>L</kbd></label>
+            <label><input type="radio" name="tool" value="erase"> erase <kbd>E</kbd></label>
+            <label style="margin-top:6px">brush size (corridor and erase) <input id="brush" type="number" min="1" max="15" value="1"></label>
+          </fieldset>
+          <p class="small">Scroll to zoom. With a drawing tool, drag with the right mouse button to move the map.</p>
+
+          <div class="btns">
+            <button id="undo" type="button">Undo</button>
+            <button id="clear" type="button">Clear all</button>
+          </div>
+          <div class="btns" style="margin-top:6px"><button id="download" type="button" disabled>Download (.json)</button></div>
+          <p class="small" style="margin:6px 0">continue from a .json file:</p>
+          <input id="json" type="file" accept=".json">
+          <p id="note" class="small" role="status"></p>
+        </div>
+        <div>
+          <h2>Corridors</h2>
+          <div class="btns" style="margin-bottom:6px"><button id="add" type="button">New corridor</button><button id="remove" type="button">Delete corridor</button></div>
+          <div class="table-wrap"><table id="list">
+            <thead><tr><th class="num">#</th><th class="num">Cells</th><th class="num">Entrances</th><th class="num">Lines</th><th>State</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+          <h2>Entrances of the selected corridor</h2>
+          <div class="table-wrap"><table id="entrances">
+            <thead><tr><th class="num">#</th><th class="num">Cells</th><th class="num">Line</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </div>
+      </div>
+      <div>
+        <div class="btns" style="margin-bottom:6px"><button id="zin" type="button">+</button><button id="zout" type="button">&minus;</button><button id="fit" type="button">Fit</button><span id="help" class="small"></span></div>
+        <div class="stage"><canvas id="canvas"></canvas><div id="hover" class="hover" hidden></div></div>
+        <div class="legend" style="margin-top:8px">
+          <span><i style="background:#e03131"></i>corridor (darker = selected)</span>
+          <span><i style="background:#1098ad"></i>entrance</span>
+          <span><i style="background:#37b24d"></i>waiting line (darkest cell = front)</span>
+        </div>
+      </div>
+    </div>
+  </main>
+  <script src="../js/toolmenu.js"></script>
+  <script src="../js/maptools.js"></script>
+  <script src="../js/custom.js"></script>
+</body>
+</html>
