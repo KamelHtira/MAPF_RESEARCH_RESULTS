@@ -23,6 +23,17 @@
           <tr><td>PIBT-CP Custom Guidance v1.0</td><td><time datetime="2026-12-11">11 Dec 2026</time></td><td><a class="download-button" href="downloads/algorithms/PIBT-CP-Custom-Guidance-v1.0.cpp" download>Download</a></td></tr>
         </tbody>
       </table></div>
+
+      <h3>The versions on Iron Harvest (scene_mp_2p_01)</h3>
+      <p class="small">5000 robots, 12000 steps, mean of 3 runs (3 sets of starts and tasks), R 61 and CP spacing 30; tasks given in a fixed order. Custom Guidance uses 2 corridors placed by hand. Total planning time is the sum over all steps; peak memory includes the test harness.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Version</th><th class="num">Tasks finished</th><th class="num">First step</th><th class="num">Later steps, mean</th><th class="num">Total planning time</th><th class="num">Peak memory</th></tr></thead>
+        <tbody>
+          <tr><td>PIBT-CP</td><td class="num">49,395</td><td class="num">8.5&nbsp;s</td><td class="num">25&nbsp;ms</td><td class="num">304&nbsp;s</td><td class="num">5.3&nbsp;GB</td></tr>
+          <tr><td>PIBT-CP Multithreading</td><td class="num">49,395</td><td class="num">1.8&nbsp;s</td><td class="num">22&nbsp;ms</td><td class="num">264&nbsp;s</td><td class="num">5.6&nbsp;GB</td></tr>
+          <tr><td>PIBT-CP Custom Guidance v1.0</td><td class="num">52,645</td><td class="num">7.9&nbsp;s</td><td class="num">26&nbsp;ms</td><td class="num">315&nbsp;s</td><td class="num">5.4&nbsp;GB</td></tr>
+        </tbody>
+      </table></div>
     </section>
 
     <section id="comparison">
